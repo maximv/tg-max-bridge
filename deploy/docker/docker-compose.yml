@@ -1,0 +1,80 @@
+# Самодостаточный стек tg-max-bridge в Docker.
+#
+# Вариант A (по умолчанию): bot + redis, webhook на 127.0.0.1:8080
+#   → HTTPS делает Apache/nginx на хосте (как на into.spb.ru).
+#
+# Вариант B: + Caddy с авто-HTTPS (новый сервер без Apache на 80/443)
+#   docker compose --profile with-caddy up -d --build
+#
+# Запуск из ЭТОЙ папки:
+#   cp .env.example .env && nano .env
+#   mkdir -p state
+#   docker compose up -d --build
+
+services:
+  bot:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: tg-max-bridge:local
+    container_name: tg-max-bridge
+    restart: always
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      PYTHONUNBUFFERED: "1"
+      CONNECTORS_FILE: /bridge/state/connectors.json
+      MAX_USE_WEBHOOK: ${MAX_USE_WEBHOOK:-1}
+      MAX_WEBHOOK_LISTEN_HOST: "0.0.0.0"
+      MAX_WEBHOOK_LISTEN_PORT: "8080"
+    volumes:
+      - ./state:/bridge/state
+      - ../../certs:/bridge/certs:ro
+    ports:
+      # Только localhost: снаружи должен быть reverse-proxy на 443
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - redis
+    networks:
+      - bridge_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: tg-max-redis
+    restart: always
+    command: redis-server --save 60 1 --loglevel warning
+    volumes:
+      - redis_data:/data
+    networks:
+      - bridge_net
+
+  # Опционально: Caddy терминирует TLS и проксирует /max/webhook → bot:8080
+  # Нужны свободные порты 80 и 443 на хосте.
+  caddy:
+    profiles: ["with-caddy"]
+    image: caddy:2-alpine
+    container_name: tg-max-caddy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      WEBHOOK_DOMAIN: ${WEBHOOK_DOMAIN:-connector.example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - bot
+    networks:
+      - bridge_net
+
+volumes:
+  redis_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  bridge_net:
+    name: tg-max-bridge-net

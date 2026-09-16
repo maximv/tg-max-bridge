@@ -1,0 +1,12 @@
+# Для профиля with-caddy — подставить домен из .env
+{$WEBHOOK_DOMAIN:connector.example.com} {
+	encode gzip
+
+	handle /max/webhook* {
+		reverse_proxy bot:8080
+	}
+
+	handle {
+		respond "tg-max-bridge ok" 200
+	}
+}

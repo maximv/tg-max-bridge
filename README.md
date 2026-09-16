@@ -139,6 +139,10 @@ docker compose logs bot    # логи бота
 
 Готовый Apache vhost + пошаговая инструкция по SSL (Let's Encrypt) лежат в [`deploy/apache/`](deploy/apache/README.md) — конфиг написан так, чтобы не мешать другим сайтам на 80 порту (например, Nextcloud).
 
+Отдельный самодостаточный Docker-пакет для переезда на другой сервер
+(bot + Redis, опционально Caddy с HTTPS): [`deploy/docker/`](deploy/docker/README.md),
+чеклист переноса — [`deploy/docker/MIGRATION.md`](deploy/docker/MIGRATION.md).
+
 ### Важно: выбор сервера
 
 - **Telegram API** заблокирован в России — сервер с российским IP не подойдёт
