@@ -17,7 +17,7 @@ from tg_sender import enqueue_message
 pool = redis.from_url(REDIS_URL, decode_responses=True)
 _bot: Bot | None = None
 
-INVITE_TTL = 14 * 24 * 3600
+INVITE_TTL = 24 * 3600
 _bot_username: str | None = None
 
 
@@ -307,6 +307,7 @@ async def on_bot_started(update: dict) -> None:
         tg_thread_id=kept_thread,
     )
     await save_peer(peer)
+    await pool.delete(_invite_key(token))
     peer = await ensure_peer_topic(peer)
     opened = (
         f"Диалог с {name} открыт. Пишите в этом чате — сообщение уйдёт в MAX."
