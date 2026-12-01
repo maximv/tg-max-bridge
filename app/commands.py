@@ -7,15 +7,13 @@ from aiogram import Router, types, F
 from aiogram.filters import Command
 from aiogram.types import LinkPreviewOptions
 from dm import (
-    commands_thread_id,
     create_invite,
     deeplink,
     ensure_commands_topic,
-    get_active_peer,
+    ensure_peer_topic,
     get_bot_username,
     list_peers,
     peer_for_thread,
-    set_active_peer,
 )
 from formatter import format_tg_to_max
 from max_sender import send_text_to_user
@@ -114,7 +112,7 @@ async def cmd_link(message: types.Message) -> None:
         "Личная ссылка\n\n"
         "1. Отправьте её человеку.\n"
         "2. Он открывает ссылку в MAX и нажимает «Начать».\n"
-        "3. Здесь появится отдельный чат с его именем — пишите в нём.\n\n"
+        "3. Здесь появится отдельный чат с его именем. Пишите только в нём: из других чатов сообщения не уходят.\n\n"
         "Ссылка действует 24 часа. Если её не открыли, она удаляется.\n\n"
         f"{deeplink(username, token)}",
         disable_preview=True,
@@ -129,12 +127,10 @@ async def cmd_contacts(message: types.Message) -> None:
     if not peers:
         await _reply(message, "Пока никого нет. Создайте ссылку командой /link")
         return
-    active = await get_active_peer(message.from_user.id)
-    lines = ["Кто открыл вашу ссылку:"]
+    lines = ["Кто открыл вашу ссылку. Пишите каждому только в его чате:"]
     for index, peer in enumerate(peers, start=1):
-        mark = " ← сейчас" if active and active.max_user_id == peer.max_user_id else ""
-        lines.append(f"{index}. {peer.name}{mark}")
-    lines.append("\nПишите в чате этого человека. /talk <номер> — если чата нет.")
+        lines.append(f"{index}. {peer.name}")
+    lines.append("\n/talk <номер> — подсказка в чате этого человека.")
     await _reply(message, "\n".join(lines))
 
 
@@ -152,29 +148,35 @@ async def cmd_talk(message: types.Message) -> None:
     if raw.isdigit():
         index = int(raw)
         if 1 <= index <= len(peers):
-            peer = await set_active_peer(message.from_user.id, peers[index - 1].max_user_id)
+            peer = await ensure_peer_topic(peers[index - 1])
     if not peer:
         await _reply(message, "Такого номера нет. Список: /contacts")
         return
-    await _reply(message, f"Дальше сообщения уйдут: {peer.name}")
+    if not peer.tg_thread_id:
+        await _reply(message, f"Чат с {peer.name} пока не открылся. Создайте новую ссылку и пусть он нажмёт «Начать».")
+        return
+    await message.bot.send_message(
+        message.chat.id,
+        f"Это чат с {peer.name}. Пишите здесь — сообщение уйдёт только ему.",
+        message_thread_id=peer.tg_thread_id,
+    )
+    await _reply(
+        message,
+        f"Чат с {peer.name} в списке слева. Сообщения из других чатов ему не отправляются.",
+    )
 
 
 @router.message(F.chat.type == "private", F.text, ~F.text.startswith("/"))
 async def private_text_to_max(message: types.Message) -> None:
-    """Обычный текст в личке TG → активный собеседник в MAX."""
+    """Текст уходит в MAX только из темы конкретного человека."""
     if not message.from_user or not message.text:
         return
     thread = message.message_thread_id
     peer = await peer_for_thread(message.from_user.id, thread) if thread else None
     if peer is None:
-        cmd_thread = await commands_thread_id(message.from_user.id)
-        if thread and cmd_thread and thread != cmd_thread:
-            await message.answer("Это старый чат команды. Откройте чат человека или «Команды».")
-            return
-        peer = await get_active_peer(message.from_user.id)
-    if not peer:
         await message.answer(
-            "Нет активного диалога. /link — новая ссылка, /contacts — кто уже открыл."
+            "Сообщение никому не отправлено. Откройте слева чат нужного человека и пишите там. "
+            "Каждый в MAX получит только сообщения из своего чата."
         )
         return
     mid = await send_text_to_user(
