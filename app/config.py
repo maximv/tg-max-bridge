@@ -15,6 +15,8 @@ TG_BOT_TOKEN = os.environ["TG_BOT_TOKEN"]
 
 # --- MAX ---
 MAX_BOT_TOKEN = os.environ["MAX_BOT_TOKEN"]         # токен бота MAX
+# Ник бота для диплинка https://max.ru/<ник>?start=... Если пусто — берётся из GET /me
+MAX_BOT_USERNAME = os.environ.get("MAX_BOT_USERNAME", "").strip().lstrip("@")
 # С осени 2026 MAX просит platform-api2.max.ru вместо platform-api.max.ru
 MAX_API_URL = os.environ.get(
     "MAX_API_URL",

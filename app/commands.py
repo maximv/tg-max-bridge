@@ -4,9 +4,48 @@
 
 import time
 from aiogram import Router, types, F
+from aiogram.filters import Command
+from dm import (
+    commands_thread_id,
+    create_invite,
+    deeplink,
+    ensure_commands_topic,
+    get_active_peer,
+    get_bot_username,
+    list_peers,
+    peer_for_thread,
+    set_active_peer,
+)
+from max_sender import send_text_to_user
 from tg_sender import get_queue_size
 
 router = Router(name="commands")
+
+
+async def _reply(message: types.Message, text: str) -> None:
+    """Ответ на команду. Случайная тема «/link» закрывается, текст уходит в «Команды»."""
+    user = message.from_user
+    if not user:
+        await message.answer(text)
+        return
+    cmd_thread = await ensure_commands_topic(message.bot, user.id)
+    thread = message.message_thread_id
+    peer = await peer_for_thread(user.id, thread) if thread else None
+    if cmd_thread and thread and thread != cmd_thread and peer is None:
+        await message.bot.send_message(
+            message.chat.id,
+            text,
+            message_thread_id=cmd_thread,
+        )
+        try:
+            await message.bot.delete_forum_topic(
+                chat_id=message.chat.id,
+                message_thread_id=thread,
+            )
+        except Exception as e:
+            print(f"[DM] Тема команды не удалена: {e}")
+        return
+    await message.answer(text)
 
 # Время запуска бота — запоминаем при импорте модуля
 _start_time = time.time()
@@ -43,4 +82,97 @@ async def cmd_status(message: types.Message) -> None:
         f"📤 Очередь в TG: {queue} сообщений"
     )
 
-    await message.answer(text)
+    await _reply(message, text)
+
+
+@router.message(Command("start"), F.chat.type == "private")
+async def cmd_start(message: types.Message) -> None:
+    await _reply(
+        message,
+        "Команды живут в чате «Команды».\n"
+        "/link — ссылка для человека в MAX. Когда он её откроет, для него появится свой чат.",
+    )
+
+
+@router.message(Command("link"), F.chat.type == "private")
+async def cmd_link(message: types.Message) -> None:
+    """Ссылка, по которой человек в MAX запускает бота и открывает личку."""
+    if not message.from_user:
+        return
+    try:
+        username = await get_bot_username()
+        token = await create_invite(message.from_user.id)
+    except Exception as e:
+        await _reply(message, f"Не удалось создать ссылку: {e}")
+        return
+    await _reply(
+        message,
+        "Отправьте эту ссылку человеку в MAX. Когда он откроет её и нажмёт «Начать», "
+        "для него появится отдельный чат.\n\n"
+        f"{deeplink(username, token)}",
+    )
+
+
+@router.message(Command("contacts"), F.chat.type == "private")
+async def cmd_contacts(message: types.Message) -> None:
+    if not message.from_user:
+        return
+    peers = await list_peers(message.from_user.id)
+    if not peers:
+        await _reply(message, "Пока никого нет. Создайте ссылку командой /link")
+        return
+    active = await get_active_peer(message.from_user.id)
+    lines = ["Кто открыл вашу ссылку:"]
+    for index, peer in enumerate(peers, start=1):
+        mark = " ← сейчас" if active and active.max_user_id == peer.max_user_id else ""
+        lines.append(f"{index}. {peer.name}{mark}")
+    lines.append("\nПишите в чате этого человека. /talk <номер> — если чата нет.")
+    await _reply(message, "\n".join(lines))
+
+
+@router.message(Command("talk"), F.chat.type == "private")
+async def cmd_talk(message: types.Message) -> None:
+    if not message.from_user or not message.text:
+        return
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        await _reply(message, "Использование: /talk <номер из /contacts>")
+        return
+    peers = await list_peers(message.from_user.id)
+    raw = parts[1].strip()
+    peer = None
+    if raw.isdigit():
+        index = int(raw)
+        if 1 <= index <= len(peers):
+            peer = await set_active_peer(message.from_user.id, peers[index - 1].max_user_id)
+    if not peer:
+        await _reply(message, "Такого номера нет. Список: /contacts")
+        return
+    await _reply(message, f"Дальше сообщения уйдут: {peer.name}")
+
+
+@router.message(F.chat.type == "private", F.text, ~F.text.startswith("/"))
+async def private_text_to_max(message: types.Message) -> None:
+    """Обычный текст в личке TG → активный собеседник в MAX."""
+    if not message.from_user or not message.text:
+        return
+    thread = message.message_thread_id
+    peer = await peer_for_thread(message.from_user.id, thread) if thread else None
+    if peer is None:
+        cmd_thread = await commands_thread_id(message.from_user.id)
+        if thread and cmd_thread and thread != cmd_thread:
+            await message.answer("Это старый чат команды. Откройте чат человека или «Команды».")
+            return
+        peer = await get_active_peer(message.from_user.id)
+    if not peer:
+        await message.answer(
+            "Нет активного диалога. /link — новая ссылка, /contacts — кто уже открыл."
+        )
+        return
+    mid = await send_text_to_user(peer.max_user_id, message.text)
+    if not mid:
+        await message.answer(
+            f"Не удалось отправить {peer.name}. Возможно, человек остановил бота в MAX."
+        )
+        return
+    print(f"[DM TG→MAX] {message.from_user.id} → {peer.name}: {message.text[:50]}")

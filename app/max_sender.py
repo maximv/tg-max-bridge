@@ -66,6 +66,27 @@ async def send_text(chat_id: int, text: str, reply_to: str = None) -> str | None
         return None
 
 
+async def send_text_to_user(user_id: int, text: str) -> str | None:
+    """Личное сообщение пользователю MAX (POST /messages?user_id=). Группы не затрагивает."""
+    http = await get_client()
+    try:
+        resp = await http.post(
+            f"{MAX_API_URL}/messages",
+            params={"user_id": user_id},
+            headers={"Authorization": MAX_BOT_TOKEN},
+            json={"text": text},
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        return data.get("message", {}).get("body", {}).get("mid")
+    except httpx.HTTPStatusError as e:
+        print(f"[MAX DM ERROR] HTTP {e.response.status_code}: {e.response.text}")
+        return None
+    except Exception as e:
+        print(f"[MAX DM ERROR] {e}")
+        return None
+
+
 async def send_album(chat_id: int, tokens: list[dict], caption: str,
                      reply_to: str = None) -> str | None:
     """Отправить альбом (несколько фото/файлов) в MAX одним сообщением.

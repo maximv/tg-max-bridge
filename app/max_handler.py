@@ -23,6 +23,9 @@ from tg_sender import enqueue_message
 from media import get_max_media_info, format_size, MAX_FILE_LIMIT
 from max_sender import send_text as max_send_text, get_client as get_max_client
 from mapping import get_tg_id, is_processed, save_max_marker, get_max_marker
+from dm import is_dialog, on_bot_started, on_dialog_message
+
+_MAX_UPDATE_TYPES = ["message_created", "message_edited", "bot_started"]
 
 _marker: int | None = None
 
@@ -184,7 +187,7 @@ async def register_max_webhook_subscription() -> None:
     path = _max_webhook_path_from_public_url(MAX_WEBHOOK_PUBLIC_URL)
     body: dict = {
         "url": MAX_WEBHOOK_PUBLIC_URL,
-        "update_types": ["message_created", "message_edited"],
+        "update_types": _MAX_UPDATE_TYPES,
     }
     if WEBHOOK_SECRET:
         body["secret"] = WEBHOOK_SECRET
@@ -310,7 +313,7 @@ async def poll_max() -> None:
                 params = {
                     "timeout": 30,
                     "limit": 100,
-                    "types": "message_created,message_edited",
+                    "types": ",".join(_MAX_UPDATE_TYPES),
                 }
                 if _marker is not None:
                     params["marker"] = _marker
@@ -346,7 +349,9 @@ async def poll_max() -> None:
 async def handle_update(update: dict) -> None:
     update_type = update.get("update_type")
 
-    if update_type == "message_created":
+    if update_type == "bot_started":
+        await on_bot_started(update)
+    elif update_type == "message_created":
         await handle_message_created(update)
     elif update_type == "message_edited":
         await handle_message_edited(update)
@@ -360,6 +365,11 @@ async def handle_message_created(update: dict) -> None:
     sender = message.get("sender", {})
     recipient = message.get("recipient", {})
     text = body.get("text") or ""
+
+    # Личный диалог с ботом не относится к групповым коннекторам.
+    if is_dialog(recipient):
+        await on_dialog_message(update)
+        return
 
     chat_id = recipient.get("chat_id")
     if sender.get("is_bot"):
