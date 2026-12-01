@@ -17,6 +17,7 @@ from dm import (
     peer_for_thread,
     set_active_peer,
 )
+from formatter import format_tg_to_max
 from max_sender import send_text_to_user
 from tg_sender import get_queue_size
 
@@ -176,7 +177,10 @@ async def private_text_to_max(message: types.Message) -> None:
             "Нет активного диалога. /link — новая ссылка, /contacts — кто уже открыл."
         )
         return
-    mid = await send_text_to_user(peer.max_user_id, message.text)
+    mid = await send_text_to_user(
+        peer.max_user_id,
+        format_tg_to_max(message.from_user, message.text),
+    )
     if not mid:
         await message.answer(
             f"Не удалось отправить {peer.name}. Возможно, человек остановил бота в MAX."
