@@ -19,7 +19,7 @@ from config import (
 from connectors import CONNECTORS
 from tg_handler import router as tg_router
 from commands import router as cmd_router
-from dm import configure_private_chats, set_bot
+from dm import announce_existing_command_chats, configure_private_chats, set_bot
 from tg_sender import sender_worker
 from max_handler import poll_max, run_max_webhook_server, shutdown_max_subscriptions
 from max_sender import close_client
@@ -44,6 +44,7 @@ async def main():
     bot = Bot(token=TG_BOT_TOKEN)
     set_bot(bot)
     await configure_private_chats(bot)
+    await announce_existing_command_chats(bot)
     dp = Dispatcher()
     dp.include_router(cmd_router)    # команды ПЕРВЫМИ — чтобы /status не ушёл в tg_handler
     dp.include_router(tg_router)

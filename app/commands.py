@@ -7,6 +7,7 @@ from aiogram import Router, types, F
 from aiogram.filters import Command
 from aiogram.types import LinkPreviewOptions
 from dm import (
+    COMMANDS_INTRO,
     create_invite,
     deeplink,
     ensure_commands_topic,
@@ -89,22 +90,7 @@ async def cmd_status(message: types.Message) -> None:
 
 @router.message(Command("start"), F.chat.type == "private")
 async def cmd_start(message: types.Message) -> None:
-    await _reply(
-        message,
-        "Два способа связи.\n\n"
-        "Лично\n"
-        "/link — ссылка для человека в MAX. Когда он нажмёт «Начать», слева появится его чат. "
-        "Пишите только там: каждый получит только свои сообщения.\n\n"
-        "Группа\n"
-        "Добавьте бота в группу Telegram и сделайте администратором со всеми правами. Напишите:\n"
-        "/connect romashka-lutik\n"
-        "Секрет замените на свой, например названия двух компаний через дефис.\n\n"
-        "В группе MAX администратор добавляет бота\n"
-        "https://max.ru/id781432970135_bot\n"
-        "делает его администратором и пишет ту же команду.\n\n"
-        "/disconnect разрывает связь групп.",
-        disable_preview=True,
-    )
+    await _reply(message, COMMANDS_INTRO, disable_preview=True)
 
 
 @router.message(Command("link"), F.chat.type == "private")

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import httpx
 import redis.asyncio as redis
 from aiogram import Bot
-from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats
+from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats, LinkPreviewOptions
 from config import MAX_API_URL, MAX_BOT_TOKEN, MAX_BOT_USERNAME, REDIS_URL
 from mapping import is_processed
 from max_sender import get_client, send_text_to_user
@@ -18,6 +18,20 @@ pool = redis.from_url(REDIS_URL, decode_responses=True)
 _bot: Bot | None = None
 
 INVITE_TTL = 24 * 3600
+COMMANDS_INTRO = (
+    "Два способа связи.\n\n"
+    "Лично\n"
+    "/link — ссылка для человека в MAX. Когда он нажмёт «Начать», слева появится его чат. "
+    "Пишите только там: каждый получит только свои сообщения.\n\n"
+    "Группа\n"
+    "Добавьте бота в группу Telegram и сделайте администратором со всеми правами. Напишите:\n"
+    "/connect romashka-lutik\n"
+    "Секрет замените на свой, например названия двух компаний через дефис.\n\n"
+    "В группе MAX администратор добавляет бота\n"
+    "https://max.ru/id781432970135_bot\n"
+    "делает его администратором и пишет ту же команду.\n\n"
+    "/disconnect разрывает связь групп."
+)
 _bot_username: str | None = None
 
 
@@ -181,10 +195,40 @@ async def commands_thread_id(tg_user_id: int) -> int | None:
     return int(raw) if raw else None
 
 
+def _intro_key(tg_user_id: int) -> str:
+    return f"dm:cmdintro:{tg_user_id}"
+
+
+async def post_commands_intro(bot: Bot, tg_user_id: int, thread_id: int) -> None:
+    """Один раз написать в «Команды» про личные ссылки и связь групп."""
+    if not await pool.set(_intro_key(tg_user_id), "1", nx=True):
+        return
+    try:
+        await bot.send_message(
+            tg_user_id,
+            COMMANDS_INTRO,
+            message_thread_id=thread_id,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
+    except Exception as e:
+        await pool.delete(_intro_key(tg_user_id))
+        print(f"[DM] Не удалось написать в «Команды»: {e}")
+
+
+async def announce_existing_command_chats(bot: Bot) -> None:
+    async for key in pool.scan_iter("dm:cmdtopic:*"):
+        raw_id = str(key).removeprefix("dm:cmdtopic:")
+        thread = await pool.get(key)
+        if not raw_id.isdigit() or not thread:
+            continue
+        await post_commands_intro(bot, int(raw_id), int(thread))
+
+
 async def ensure_commands_topic(bot: Bot, tg_user_id: int) -> int | None:
-    """Один постоянный чат для /link и /status. Повторный вызов новый чат не создаёт."""
+    """Один постоянный чат для команд. Повторный вызов новый чат не создаёт."""
     existing = await commands_thread_id(tg_user_id)
     if existing:
+        await post_commands_intro(bot, tg_user_id, existing)
         return existing
     try:
         topic = await bot.create_forum_topic(chat_id=tg_user_id, name="Команды")
@@ -193,15 +237,7 @@ async def ensure_commands_topic(bot: Bot, tg_user_id: int) -> int | None:
         return None
     thread_id = topic.message_thread_id
     await pool.set(_commands_key(tg_user_id), str(thread_id))
-    try:
-        await bot.send_message(
-            tg_user_id,
-            "Сюда пишите команды: /link и /status.\n"
-            "На каждого человека из MAX бот откроет свой чат.",
-            message_thread_id=thread_id,
-        )
-    except Exception as e:
-        print(f"[DM] Не удалось написать в «Команды»: {e}")
+    await post_commands_intro(bot, tg_user_id, thread_id)
     return thread_id
 
 
