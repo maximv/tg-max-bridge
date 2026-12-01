@@ -5,6 +5,7 @@
 import time
 from aiogram import Router, types, F
 from aiogram.filters import Command
+from aiogram.types import LinkPreviewOptions
 from dm import (
     commands_thread_id,
     create_invite,
@@ -22,11 +23,12 @@ from tg_sender import get_queue_size
 router = Router(name="commands")
 
 
-async def _reply(message: types.Message, text: str) -> None:
+async def _reply(message: types.Message, text: str, *, disable_preview: bool = False) -> None:
     """Ответ на команду. Случайная тема «/link» закрывается, текст уходит в «Команды»."""
+    extra = {"link_preview_options": LinkPreviewOptions(is_disabled=True)} if disable_preview else {}
     user = message.from_user
     if not user:
-        await message.answer(text)
+        await message.answer(text, **extra)
         return
     cmd_thread = await ensure_commands_topic(message.bot, user.id)
     thread = message.message_thread_id
@@ -36,6 +38,7 @@ async def _reply(message: types.Message, text: str) -> None:
             message.chat.id,
             text,
             message_thread_id=cmd_thread,
+            **extra,
         )
         try:
             await message.bot.delete_forum_topic(
@@ -45,7 +48,7 @@ async def _reply(message: types.Message, text: str) -> None:
         except Exception as e:
             print(f"[DM] Тема команды не удалена: {e}")
         return
-    await message.answer(text)
+    await message.answer(text, **extra)
 
 # Время запуска бота — запоминаем при импорте модуля
 _start_time = time.time()
@@ -107,9 +110,12 @@ async def cmd_link(message: types.Message) -> None:
         return
     await _reply(
         message,
-        "Отправьте эту ссылку человеку в MAX. Когда он откроет её и нажмёт «Начать», "
-        "для него появится отдельный чат.\n\n"
+        "Личная ссылка\n\n"
+        "1. Отправьте её человеку.\n"
+        "2. Он открывает ссылку в MAX и нажимает «Начать».\n"
+        "3. Здесь появится отдельный чат с его именем — пишите в нём.\n\n"
         f"{deeplink(username, token)}",
+        disable_preview=True,
     )
 
 
