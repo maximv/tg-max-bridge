@@ -108,9 +108,11 @@ async def upload_to_max(file_data: bytes, file_name: str, upload_type: str = "fi
 
 
 async def send_media_to_max(chat_id: int, file_data: bytes, file_name: str,
-                            caption: str, upload_type: str = "file") -> str | None:
+                            caption: str, upload_type: str = "file",
+                            user_id: int | None = None) -> str | None:
     """Загрузить файл в MAX и отправить сообщение с вложением.
 
+    chat_id — группа. user_id — личный диалог, группы при этом не используются.
     Возвращает mid отправленного сообщения.
     """
     token = await upload_to_max(file_data, file_name, upload_type)
@@ -131,9 +133,10 @@ async def send_media_to_max(chat_id: int, file_data: bytes, file_name: str,
 
         for attempt in range(3):
             try:
+                params = {"user_id": user_id} if user_id is not None else {"chat_id": chat_id}
                 resp = await http.post(
                     f"{MAX_API_URL}/messages",
-                    params={"chat_id": chat_id},
+                    params=params,
                     headers={"Authorization": MAX_BOT_TOKEN},
                     json={
                         "text": caption,

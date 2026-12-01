@@ -2,8 +2,9 @@
 #
 # /status — показать состояние моста (только в личке боту)
 
+import asyncio
 import time
-from aiogram import Router, types, F
+from aiogram import Bot, Router, types, F
 from aiogram.filters import Command
 from aiogram.types import LinkPreviewOptions
 from dm import (
@@ -17,10 +18,36 @@ from dm import (
     peer_for_thread,
 )
 from formatter import format_tg_to_max
-from max_sender import send_text_to_user
+from max_sender import send_album, send_text_to_user
+from media import (
+    MAX_FILE_LIMIT,
+    download_tg_file,
+    format_size,
+    get_tg_media_info,
+    send_media_to_max,
+    upload_to_max,
+)
 from tg_sender import get_queue_size
 
 router = Router(name="commands")
+
+_dm_albums: dict[str, list[types.Message]] = {}
+_dm_album_timers: dict[str, asyncio.Task] = {}
+_NOT_SENT = (
+    "Сообщение никому не отправлено. Откройте слева чат нужного человека и пишите там. "
+    "Каждый в MAX получит только сообщения из своего чата."
+)
+
+
+async def _dm_peer(message: types.Message):
+    """Собеседник этой темы. Вне его чата сообщение никому не уходит."""
+    if not message.from_user:
+        return None
+    thread = message.message_thread_id
+    peer = await peer_for_thread(message.from_user.id, thread) if thread else None
+    if peer is None:
+        await message.answer(_NOT_SENT)
+    return peer
 
 
 async def _reply(message: types.Message, text: str, *, disable_preview: bool = False) -> None:
@@ -168,13 +195,8 @@ async def private_text_to_max(message: types.Message) -> None:
     """Текст уходит в MAX только из темы конкретного человека."""
     if not message.from_user or not message.text:
         return
-    thread = message.message_thread_id
-    peer = await peer_for_thread(message.from_user.id, thread) if thread else None
-    if peer is None:
-        await message.answer(
-            "Сообщение никому не отправлено. Откройте слева чат нужного человека и пишите там. "
-            "Каждый в MAX получит только сообщения из своего чата."
-        )
+    peer = await _dm_peer(message)
+    if not peer:
         return
     mid = await send_text_to_user(
         peer.max_user_id,
@@ -186,3 +208,110 @@ async def private_text_to_max(message: types.Message) -> None:
         )
         return
     print(f"[DM TG→MAX] {message.from_user.id} → {peer.name}: {message.text[:50]}")
+
+
+async def _buffer_dm_album(message: types.Message, bot: Bot) -> None:
+    gid = message.media_group_id
+    if not gid:
+        return
+    _dm_albums.setdefault(gid, []).append(message)
+    old = _dm_album_timers.get(gid)
+    if old:
+        old.cancel()
+    _dm_album_timers[gid] = asyncio.create_task(_flush_dm_album_later(gid, bot))
+
+
+async def _flush_dm_album_later(gid: str, bot: Bot) -> None:
+    try:
+        await asyncio.sleep(2)
+        await _flush_dm_album(gid, bot)
+    except asyncio.CancelledError:
+        pass
+
+
+async def _flush_dm_album(gid: str, bot: Bot) -> None:
+    messages = _dm_albums.pop(gid, [])
+    _dm_album_timers.pop(gid, None)
+    if not messages or not messages[0].from_user:
+        return
+    messages.sort(key=lambda item: item.message_id)
+    first = messages[0]
+    thread = first.message_thread_id
+    peer = await peer_for_thread(first.from_user.id, thread) if thread else None
+    if not peer:
+        await first.answer(_NOT_SENT)
+        return
+    caption_text = next((item.caption for item in messages if item.caption), "") or ""
+    formatted = format_tg_to_max(first.from_user, caption_text)
+    tokens: list[dict] = []
+    failed = False
+    for item in messages:
+        info = get_tg_media_info(item)
+        if not info or info["type"] not in ("photo", "document", "video"):
+            continue
+        if info["file_size"] > MAX_FILE_LIMIT:
+            formatted += f"\n📎 {info['file_name']} ({format_size(info['file_size'])})"
+            failed = True
+            break
+        try:
+            data, name = await download_tg_file(bot, info["file_id"], info["file_name"])
+            upload_type = "image" if info["type"] == "photo" else "file"
+            token = await upload_to_max(data, name, upload_type)
+            del data
+            if not token:
+                failed = True
+                break
+            tokens.append({"type": upload_type, "token": token})
+        except Exception as e:
+            print(f"[DM TG→MAX] Альбом: {e}")
+            failed = True
+            break
+    if tokens and not failed:
+        mid = await send_album(0, tokens, formatted, user_id=peer.max_user_id)
+    else:
+        mid = await send_text_to_user(peer.max_user_id, formatted)
+    if not mid:
+        await first.answer(f"Не удалось отправить {peer.name}. Возможно, человек остановил бота в MAX.")
+        return
+    print(f"[DM TG→MAX] альбом {first.from_user.id} → {peer.name}")
+
+
+@router.message(
+    F.chat.type == "private",
+    F.content_type.in_({"photo", "document", "video", "voice", "video_note"}),
+)
+async def private_media_to_max(message: types.Message, bot: Bot) -> None:
+    """Фото и файлы из чата человека уходят ему в MAX, как в групповой связке."""
+    if not message.from_user or message.from_user.is_bot:
+        return
+    peer = await _dm_peer(message)
+    if not peer:
+        return
+    info = get_tg_media_info(message)
+    if not info or info["type"] in ("voice", "video_note"):
+        await message.answer("Голосовые и кружки в личку MAX не пересылаются.")
+        return
+    if message.media_group_id:
+        await _buffer_dm_album(message, bot)
+        return
+    formatted = format_tg_to_max(message.from_user, message.caption or "")
+    if info["file_size"] > MAX_FILE_LIMIT:
+        formatted += f"\n📎 {info['file_name']} ({format_size(info['file_size'])})"
+        mid = await send_text_to_user(peer.max_user_id, formatted)
+    else:
+        try:
+            data, name = await download_tg_file(bot, info["file_id"], info["file_name"])
+            upload_type = "image" if info["type"] == "photo" else "file"
+            mid = await send_media_to_max(
+                0, data, name, formatted, upload_type, user_id=peer.max_user_id,
+            )
+            del data
+        except Exception as e:
+            print(f"[DM TG→MAX] Ошибка медиа: {e}")
+            mid = await send_text_to_user(peer.max_user_id, formatted)
+    if not mid:
+        await message.answer(
+            f"Не удалось отправить {peer.name}. Возможно, человек остановил бота в MAX."
+        )
+        return
+    print(f"[DM TG→MAX] {info['type']} {message.from_user.id} → {peer.name}")

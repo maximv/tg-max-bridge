@@ -379,15 +379,33 @@ async def on_bot_started(update: dict) -> None:
     print(f"[DM] Связь TG:{tg_user_id} ↔ MAX:{max_user_id} ({name})")
 
 
+def _dialog_images(attachments: list) -> list[dict]:
+    images = []
+    for att in attachments:
+        if att.get("type") != "image":
+            continue
+        payload = att.get("payload") or {}
+        url = payload.get("url") or ""
+        if url:
+            images.append(url)
+    return images
+
+
 async def on_dialog_message(update: dict) -> None:
     """Сообщение из личного диалога MAX → в личку Telegram."""
+    from media import MAX_FILE_LIMIT, format_size, get_max_media_info
+
     message = update.get("message") or {}
     sender = message.get("sender") or {}
     if sender.get("is_bot"):
         return
     body = message.get("body") or {}
     text = body.get("text") or ""
-    if not text:
+    attachments = body.get("attachments") or []
+    media_info = get_max_media_info(attachments)
+    if not text and not media_info:
+        return
+    if media_info and media_info["type"] == "audio":
         return
     raw_id = sender.get("user_id")
     if raw_id is None:
@@ -404,6 +422,46 @@ async def on_dialog_message(update: dict) -> None:
         return
     peer = await ensure_peer_topic(peer)
     body_text = text if peer.tg_thread_id else f"{peer.name}: {text}"
+    images = _dialog_images(attachments)
+    if len(images) > 1:
+        await enqueue_message(
+            chat_id=peer.tg_user_id,
+            text=body_text,
+            message_thread_id=peer.tg_thread_id,
+            action="media_group",
+            media_url=",".join(images),
+        )
+        print(f"[DM MAX→TG] альбом {peer.name}: {text[:50]}")
+        return
+    if media_info and media_info["type"] in ("image", "file", "video"):
+        file_size = media_info.get("file_size") or 0
+        file_url = media_info.get("url") or ""
+        file_name = media_info.get("file_name") or "файл"
+        if file_size > MAX_FILE_LIMIT:
+            body_text = f"{body_text}\n📎 {file_name} ({format_size(file_size)})".strip()
+            await enqueue_message(
+                chat_id=peer.tg_user_id,
+                text=body_text,
+                message_thread_id=peer.tg_thread_id,
+            )
+        elif file_url:
+            await enqueue_message(
+                chat_id=peer.tg_user_id,
+                text=body_text,
+                message_thread_id=peer.tg_thread_id,
+                action="media",
+                media_url=file_url,
+                media_type="photo" if media_info["type"] == "image" else "document",
+                media_name=file_name,
+            )
+        else:
+            await enqueue_message(
+                chat_id=peer.tg_user_id,
+                text=body_text,
+                message_thread_id=peer.tg_thread_id,
+            )
+        print(f"[DM MAX→TG] {media_info['type']} {peer.name}: {text[:50]}")
+        return
     await enqueue_message(
         chat_id=peer.tg_user_id,
         text=body_text,

@@ -88,7 +88,7 @@ async def send_text_to_user(user_id: int, text: str) -> str | None:
 
 
 async def send_album(chat_id: int, tokens: list[dict], caption: str,
-                     reply_to: str = None) -> str | None:
+                     reply_to: str = None, user_id: int | None = None) -> str | None:
     """Отправить альбом (несколько фото/файлов) в MAX одним сообщением.
 
     Аргументы:
@@ -125,9 +125,10 @@ async def send_album(chat_id: int, tokens: list[dict], caption: str,
         }
 
     try:
+        params = {"user_id": user_id} if user_id is not None else {"chat_id": chat_id}
         resp = await http.post(
             f"{MAX_API_URL}/messages",
-            params={"chat_id": chat_id},
+            params=params,
             headers={"Authorization": MAX_BOT_TOKEN},
             json=payload,
         )
